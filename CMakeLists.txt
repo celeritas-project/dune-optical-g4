@@ -19,6 +19,15 @@ option (With_Opticks OFF)
 
 option (With_DEBUG OFF)
 
+#----------------------------------------------------------------------------
+# Setup Celeritas package
+#
+# set(Celeritas_DIR "pathto/celeritas/build/lib/cmake/Celeritas")
+if(NOT DEFINED Celeritas_DIR AND DEFINED ENV{Celeritas_DIR})
+  set(Celeritas_DIR "$ENV{Celeritas_DIR}")
+endif()
+find_package(Celeritas 0.7 REQUIRED)
+
 if(With_Opticks)
   message(STATUS "WITH_OPTICKS is set ON")
   list(APPEND CMAKE_MODULE_PATH "$ENV{OPTICKS_HOME}/cmake/Modules")
@@ -46,8 +55,8 @@ include(${Geant4_USE_FILE})
 #
 include_directories(${PROJECT_SOURCE_DIR}/include 
                     ${Geant4_INCLUDE_DIR})
-file(GLOB sources ${PROJECT_SOURCE_DIR}/src/*.cc)
-file(GLOB headers ${PROJECT_SOURCE_DIR}/include/*.hh)
+file(GLOB sources CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/src/*.cc)
+file(GLOB headers CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/include/*.hh)
 
 if (With_Opticks)
   file(GLOB OpRHDRS ${CMAKE_SOURCE_DIR}/include/${DIR}/Opticks/*.h)
@@ -59,9 +68,32 @@ endif()
 #
 add_executable(gdml_det gdml_det.cc ${sources} ${headers})
 
-target_link_libraries(gdml_det ${Geant4_LIBRARIES} )
+#----------------------------------------------------------------------------
+# Set Celeritas offload mode
+set(OPTICALSIMS_CELERITAS_MODE "optical-track" CACHE STRING
+    "Default Celeritas offload mode")
 
+set_property(CACHE OPTICALSIMS_CELERITAS_MODE PROPERTY STRINGS
+    optical-track
+    optical-distribution
+    electron-photon
+    optical-gun)
 
+#----------------------------------------------------------------------------
+# Link Celeritas libraries
+target_compile_definitions(gdml_det PRIVATE
+    DEFAULT_OFFLOAD_MODE="${OPTICALSIMS_CELERITAS_MODE}")
+#target_link_libraries(gdml_det ${Geant4_LIBRARIES} )
+if(NOT Celeritas_FOUND)
+  message(FATAL_ERROR
+    "No Celeritas installation found.\n"
+    "Export Celeritas_ROOT=/path/to/celeritas/install or use CMAKE_INSTALL_PREFIX"
+  )
+endif()
+if(NOT CELERITAS_USE_Geant4)
+  message(SEND_ERROR "This example requires Geant4 support "
+    "to be enabled in Celeritas")
+endif()
 # Link Opticks Libraries
 if (With_Opticks)
   target_link_libraries(gdml_det Opticks::G4CX Opticks::U4)
@@ -74,20 +106,25 @@ configure_file(config.h.in ${CMAKE_BINARY_DIR}/include/config.h)
 # Find the ROOT package
 #    "REQUIRED" fails the build if ROOT isn't found.
 #    "COMPONENTS" allows you to specify specific libraries (optional but good practice).
-find_package(ROOT REQUIRED COMPONENTS RIO Net Tree )
+find_package(ROOT REQUIRED COMPONENTS RIO Net Tree ROOTDataFrame )
 
 # Setup ROOT definitions and include directories
 
-include(${ROOT_USE_FILE})
-include_directories(${ROOT_INCLUDE_DIRS})
-target_link_libraries(gdml_det ${ROOT_LIBRARIES})
-
+celeritas_target_link_libraries(gdml_det 
+Celeritas::celeritas
+Celeritas::G4
+${Geant4_LIBRARIES}
+ROOT::RIO
+ROOT::Net
+ROOT::Tree
+ROOT::ROOTDataFrame
+)
 #----------------------------------------------------------------------------
 # Copy all scripts to the build directory, i.e. the directory in which we
 # build G04. This is so that we can run the executable directly because it
 # relies on these scripts being in the current working directory.
 #
-set(G04_SCRIPTS macros/iso.mac macros/test.mac macros/Speed.mac macros/g04.mac vis.mac GDML/test.gdml GDML/dune10kt_v5_refactored_1x2x6_nowires_NoField.gdml)
+set(G04_SCRIPTS macros/iso.mac macros/test.mac macros/Speed.mac macros/g04.mac macros/g04-photon.mac vis.mac GDML/test.gdml GDML/dune10kt_v5_refactored_1x2x6_nowires_NoField.gdml)
 foreach(_script ${G04_SCRIPTS})
   configure_file(
     ${PROJECT_SOURCE_DIR}/${_script}
@@ -107,4 +144,3 @@ add_custom_target(G04 DEPENDS gdml_det)
 # Install the executable to 'bin' directory under CMAKE_INSTALL_PREFIX
 #
 install(TARGETS gdml_det DESTINATION bin)
-
